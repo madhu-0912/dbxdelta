@@ -29,6 +29,10 @@ class State:
     root: str | None = None
     cursor: str | None = None
     files: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Files deleted in Dropbox whose stored copy was left in place, by
+    #: lowercased Dropbox path. Remembered so a copy can be cleared if its name
+    #: is later needed for a folder, or its folder's name for a file.
+    kept: dict[str, str] = field(default_factory=dict)
 
     @property
     def location(self) -> str:
@@ -49,7 +53,13 @@ class State:
                 f"state file {location} has version {raw.get('version')!r}; "
                 f"this release reads version {STATE_VERSION}"
             )
-        return cls(store=store, root=raw.get("root"), cursor=raw.get("cursor"), files=raw["files"])
+        return cls(
+            store=store,
+            root=raw.get("root"),
+            cursor=raw.get("cursor"),
+            files=raw["files"],
+            kept=raw.get("kept", {}),
+        )
 
     def save(self) -> None:
         payload = {
@@ -57,5 +67,7 @@ class State:
             "root": self.root,
             "cursor": self.cursor,
             "files": self.files,
+            "kept": self.kept,
         }
-        self.store.write_text(STATE_FILE, json.dumps(payload, indent=2, sort_keys=True))
+        # Compact on purpose: this is rewritten often and can hold many files.
+        self.store.write_text(STATE_FILE, json.dumps(payload, separators=(",", ":")))

@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import sys
+import threading
+import time
 from datetime import datetime
-from pathlib import Path
 
 import pytest
+import requests
 from dropbox.exceptions import ApiError
 from dropbox.files import (
     DeletedMetadata,
+    DownloadError,
     FileMetadata,
     FolderMetadata,
     ListFolderContinueError,
     ListFolderResult,
+    LookupError,
 )
 
 from dbxdelta.hashing import content_hash_bytes
@@ -35,6 +40,15 @@ class FakeDropbox:
         self.downloads: list[str] = []
         self.list_calls = 0
         self.corrupt_downloads = False
+        # Paths (lowercase) whose downloads fail, and how: a count of
+        # connection errors still to raise, or -1 for every attempt.
+        self.failures: dict[str, int] = {}
+        # Paths that Dropbox lists but reports missing on download.
+        self.vanished: set[str] = set()
+        self.latency = 0.0
+        self.in_flight = 0
+        self.max_in_flight = 0
+        self._lock = threading.Lock()
         self._snapshots: dict[int, tuple[list, int]] = {}
 
     # --- test controls -------------------------------------------------
@@ -85,11 +99,29 @@ class FakeDropbox:
             entries=entries, cursor=f"{self.generation}:log:{end}", has_more=end < len(self.log)
         )
 
-    def files_download_to_file(self, download_path: str, path: str) -> FileMetadata:
-        self.downloads.append(path)
-        data = self.files[path.lower()][1]
-        Path(download_path).write_bytes(data[:-1] if self.corrupt_downloads else data)
-        return self._metadata(path.lower())
+    def files_download(self, path: str) -> tuple[FileMetadata, FakeResponse]:
+        key = path.lower()
+        with self._lock:
+            self.downloads.append(path)
+            self.in_flight += 1
+            self.max_in_flight = max(self.max_in_flight, self.in_flight)
+            remaining = self.failures.get(key, 0)
+            if remaining > 0:
+                self.failures[key] = remaining - 1
+        try:
+            if self.latency:
+                time.sleep(self.latency)
+            if key in self.vanished or key not in self.files:
+                error = DownloadError.path(LookupError.not_found)
+                raise ApiError("request-id", error, None, None)
+            if remaining:
+                raise requests.exceptions.ConnectionError("connection dropped")
+            data = self.files[key][1]
+            body = data[:-1] if self.corrupt_downloads else data
+            return self._metadata(key), FakeResponse(body)
+        finally:
+            with self._lock:
+                self.in_flight -= 1
 
     # --- helpers --------------------------------------------------------
 
@@ -119,6 +151,30 @@ class FakeDropbox:
             content_hash=content_hash_bytes(data),
             is_downloadable=key not in self.not_downloadable,
         )
+
+
+class FakeResponse:
+    """The streaming half of what ``files_download`` returns."""
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+        self.closed = False
+
+    def iter_content(self, chunk_size: int):
+        for start in range(0, len(self.body), chunk_size):
+            yield self.body[start : start + chunk_size]
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture(autouse=True)
+def no_backoff(monkeypatch) -> list[float]:
+    """Retries wait between attempts; record the waits instead of sleeping."""
+    waits: list[float] = []
+    # The package exports the pull() function under the same name as the module.
+    monkeypatch.setattr(sys.modules["dbxdelta.pull"], "_sleep", waits.append)
+    return waits
 
 
 @pytest.fixture

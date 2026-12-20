@@ -76,7 +76,7 @@ def test_second_run_is_incremental_from_remote_state(dbx, url, mem):
     result = pull(dbx, "/Reports", url)
 
     assert actions(result) == {"/Reports/a.csv": "modified", "/Reports/c.csv": "added"}
-    assert dbx.downloads == ["/reports/a.csv", "/reports/c.csv"]
+    assert sorted(dbx.downloads) == ["/reports/a.csv", "/reports/c.csv"]
     assert dbx.list_calls == 1
     assert objects(mem, url)["a.csv"] == b"alpha v2"
 
@@ -117,7 +117,7 @@ def test_expired_cursor_does_not_reupload_unchanged_objects(dbx, url, mem):
     result = pull(dbx, "/Reports", url)
 
     assert actions(result) == {"/Reports/2026/b.csv": "unchanged", "/Reports/a.csv": "modified"}
-    assert dbx.downloads == ["/reports/a.csv"]
+    assert sorted(dbx.downloads) == ["/reports/a.csv"]
 
 
 def test_object_missing_from_the_destination_is_restored_on_relisting(dbx, url, mem):
@@ -155,8 +155,9 @@ def test_staged_temporary_files_are_cleaned_up(dbx, url, monkeypatch, tmp_path):
 def test_file_url_destination(dbx, tmp_path):
     seed(dbx)
 
-    pull(dbx, "/Reports", f"file://{tmp_path}/out")
-    result = pull(dbx, "/Reports", f"file://{tmp_path}/out")
+    url = (tmp_path / "out").as_uri()
+    pull(dbx, "/Reports", url)
+    result = pull(dbx, "/Reports", url)
 
     assert (tmp_path / "out" / "2026" / "b.csv").read_bytes() == b"bravo"
     assert result.entries == []

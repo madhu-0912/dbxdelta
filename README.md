@@ -16,7 +16,7 @@ it never writes to Dropbox.
 > Dropbox API, and the tool has had only light manual testing against a live
 > Dropbox account. Object-store destinations are tested against fsspec's
 > in-memory and local filesystems, not yet against a real S3 or GCS bucket.
-> Expect rough edges.
+> Developed and tested on macOS and Linux; Windows is untested.
 
 ## Install
 
@@ -79,6 +79,8 @@ manifest: /home/me/data/.dbxdelta/manifests/run-20261219T101500.123456Z.json
 |---|---|
 | `--delete` | Remove stored files whose Dropbox original was deleted. Without it, deletions are reported and the stored copy is kept. |
 | `--dry-run` | Report what would change. Nothing is downloaded, deleted or saved. |
+| `--workers N` | Transfer `N` files at once. Default 4. |
+| `--retries N` | Try a file up to `N` more times after a damaged download or a network or server fault. Default 3. |
 | `--state-dir DIR` | Keep the cursor and manifests in the local directory `DIR` instead of `DESTINATION/.dbxdelta`. |
 | `--json` | Print the run manifest as JSON instead of text. |
 
@@ -133,8 +135,8 @@ print(result.counts)
 ```
 
 `pull` accepts any `dropbox.Dropbox` client, so you can build one yourself
-instead of using `client_from_env`. It takes the same `delete`, `dry_run` and
-`state_dir` options as the command line.
+instead of using `client_from_env`. It takes the same `delete`, `dry_run`,
+`workers`, `retries` and `state_dir` options as the command line.
 
 Each entry has an `action` (`added`, `modified`, `deleted`, `unchanged` or
 `skipped`), the Dropbox `path`, and the `local_path` relative to the
@@ -155,6 +157,8 @@ Every run that is not a dry run writes one file under
   "finished_at": "2026-12-19T10:15:02+00:00",
   "full_listing": false,
   "dry_run": false,
+  "downloaded_files": 1,
+  "downloaded_bytes": 48213,
   "counts": {"added": 1, "modified": 0, "deleted": 0, "unchanged": 0, "skipped": 0},
   "entries": [
     {
@@ -175,13 +179,23 @@ Every run that is not a dry run writes one file under
 - **Changes only.** The first run lists the folder recursively and saves the
   cursor Dropbox returns. Later runs pass that cursor back and receive only the
   entries that changed.
-- **Verified downloads.** A file is downloaded to a temporary name, hashed with
-  Dropbox's block-based SHA-256 scheme, and moved into place only if the hash
-  matches. A mismatch raises `HashMismatchError` and leaves any existing copy
-  untouched.
-- **Safe to rerun.** The cursor is saved after each page of changes is fully
-  applied. If a run fails, the next one picks up from the last saved point, and
-  files already on disk with the right content are not downloaded again.
+- **Verified downloads.** A file is downloaded to a temporary name and hashed
+  with Dropbox's block-based SHA-256 scheme as it streams, so it is read only
+  once. It is moved into place only if the hash matches. A file that still
+  fails after its retries raises `HashMismatchError` and leaves any existing
+  copy untouched.
+- **Parallel transfers.** Files within a page of changes are transferred by a
+  pool of worker threads. Deletions, and several changes to the same path, are
+  still applied in the order Dropbox reported them.
+- **Retries.** A damaged download, a dropped connection, a timeout, a rate
+  limit or a Dropbox server error is retried with a growing wait. Errors that
+  will not improve, such as an expired token, stop the run at once.
+- **Safe to rerun.** The cursor only ever points at a page of changes that was
+  fully applied. If a run fails or is interrupted, the files it finished are
+  remembered and the next run replays from the last complete page without
+  downloading them again.
+- **One run at a time.** A local state directory is locked for the length of a
+  run; a second run on it fails straight away instead of interleaving.
 - **Expired cursors.** If Dropbox rejects the saved cursor, the folder is listed
   again in full and compared with the saved index, so files deleted in the
   meantime are still reported.
@@ -192,9 +206,15 @@ Every run that is not a dry run writes one file under
   different folder is refused; use another destination or `--state-dir`.
 - Files Dropbox cannot serve as plain downloads, such as Google Docs, are
   reported as `skipped`.
-- A failed download stops the run; there is no per-file retry beyond the
-  Dropbox SDK's own.
-- Downloads run one at a time.
+- A file that still fails after its retries stops the run. Fix the cause and
+  run again; finished files are not repeated.
+- Without `--delete`, a copy of a deleted file is kept. The exception is a kept
+  copy whose name Dropbox now uses for a folder, or whose folder's name Dropbox
+  now uses for a file: it is removed, because both cannot exist on disk.
+- A file or folder you created yourself in the destination is never removed.
+  If it blocks a path Dropbox needs, the run stops and names it.
+- The saved index is one JSON file holding every tracked file. It has been
+  exercised with thousands of files, not millions.
 - Team folders and team-wide access are not handled specially.
 
 ## Development
@@ -203,7 +223,13 @@ Every run that is not a dry run writes one file under
 uv sync
 uv run pytest
 uv run ruff check .
+uv run mypy
 ```
+
+The tests need no Dropbox account. Besides unit tests they include randomised
+histories of uploads, renames, deletions, expired cursors and failed runs,
+checked for convergence after every pull. Run more of them with
+`DBXDELTA_MODEL_SEEDS=2000 uv run pytest tests/test_model.py`.
 
 ## Contributing
 

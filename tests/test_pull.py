@@ -69,7 +69,7 @@ def test_second_run_with_no_changes_downloads_nothing(dbx, tmp_path):
 
     assert result.entries == []
     assert not result.full_listing
-    assert dbx.downloads == []
+    assert sorted(dbx.downloads) == []
     assert dbx.list_calls == 1
 
 
@@ -83,7 +83,7 @@ def test_incremental_run_fetches_only_changes(dbx, tmp_path):
     result = pull(dbx, "/Reports", tmp_path)
 
     assert actions(result) == {"/Reports/a.csv": "modified", "/Reports/c.csv": "added"}
-    assert dbx.downloads == ["/reports/a.csv", "/reports/c.csv"]
+    assert sorted(dbx.downloads) == ["/reports/a.csv", "/reports/c.csv"]
     assert (tmp_path / "a.csv").read_bytes() == b"alpha v2"
 
 
@@ -182,7 +182,7 @@ def test_expired_cursor_relists_and_reconciles(dbx, tmp_path):
         "/Reports/a.csv": "modified",
         "/Reports/c.csv": "deleted",
     }
-    assert dbx.downloads == ["/reports/a.csv"]
+    assert sorted(dbx.downloads) == ["/reports/a.csv"]
     assert not (tmp_path / "c.csv").exists()
     # The new cursor works: the next run is incremental and quiet.
     assert pull(dbx, "/Reports", tmp_path).entries == []
@@ -196,7 +196,7 @@ def test_dry_run_changes_nothing(dbx, tmp_path):
     assert actions(result) == {"/Reports/2026/b.csv": "added", "/Reports/a.csv": "added"}
     assert result.manifest_path is None
     assert list(tmp_path.iterdir()) == []
-    assert dbx.downloads == []
+    assert sorted(dbx.downloads) == []
 
 
 def test_dry_run_does_not_consume_pending_changes(dbx, tmp_path):
@@ -236,7 +236,7 @@ def test_non_downloadable_file_is_skipped(dbx, tmp_path):
     result = pull(dbx, "/Reports", tmp_path)
 
     assert actions(result) == {"/Reports/a.csv": "added", "/Reports/plan.gdoc": "skipped"}
-    assert dbx.downloads == ["/reports/a.csv"]
+    assert sorted(dbx.downloads) == ["/reports/a.csv"]
 
 
 def test_matching_local_file_is_adopted_without_download(dbx, tmp_path):
@@ -246,7 +246,7 @@ def test_matching_local_file_is_adopted_without_download(dbx, tmp_path):
     result = pull(dbx, "/Reports", tmp_path)
 
     assert actions(result)["/Reports/a.csv"] == "unchanged"
-    assert dbx.downloads == ["/reports/2026/b.csv"]
+    assert sorted(dbx.downloads) == ["/reports/2026/b.csv"]
 
 
 def test_whole_account_root(dbx, tmp_path):

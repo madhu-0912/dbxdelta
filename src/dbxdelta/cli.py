@@ -7,12 +7,13 @@ import json
 import sys
 from collections.abc import Sequence
 
+import requests
 from dropbox.exceptions import DropboxException
 
 from . import __version__
 from .auth import CredentialsError, authorize_interactively, client_from_env
 from .hashing import content_hash
-from .pull import UNCHANGED, HashMismatchError, pull
+from .pull import DEFAULT_RETRIES, DEFAULT_WORKERS, UNCHANGED, HashMismatchError, pull
 from .state import StateError
 from .stores import StoreError
 
@@ -45,6 +46,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="local directory for the cursor and manifests (default: DESTINATION/.dbxdelta)",
     )
     pull_cmd.add_argument(
+        "--workers",
+        type=int,
+        default=DEFAULT_WORKERS,
+        help=f"files to transfer at once (default: {DEFAULT_WORKERS})",
+    )
+    pull_cmd.add_argument(
+        "--retries",
+        type=int,
+        default=DEFAULT_RETRIES,
+        help=f"extra attempts for a file after a transient failure (default: {DEFAULT_RETRIES})",
+    )
+    pull_cmd.add_argument(
         "--json", action="store_true", help="print the run manifest as JSON instead of text"
     )
 
@@ -68,7 +81,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     except CredentialsError as exc:
         print(f"dbxdelta: {exc}", file=sys.stderr)
         return 2
-    except (HashMismatchError, StateError, StoreError, DropboxException, OSError) as exc:
+    except (
+        HashMismatchError,
+        StateError,
+        StoreError,
+        DropboxException,
+        requests.exceptions.RequestException,
+        OSError,
+        ValueError,
+    ) as exc:
         print(f"dbxdelta: {exc}", file=sys.stderr)
         return 1
 
@@ -82,6 +103,8 @@ def _pull(args: argparse.Namespace) -> int:
         state_dir=args.state_dir,
         delete=args.delete,
         dry_run=args.dry_run,
+        workers=args.workers,
+        retries=args.retries,
     )
     if args.json:
         print(json.dumps(result.to_dict(), indent=2))
@@ -95,6 +118,8 @@ def _pull(args: argparse.Namespace) -> int:
     summary = ", ".join(f"{count} {action}" for action, count in counts.items())
     prefix = "dry run: " if result.dry_run else ""
     print(f"{prefix}{summary}")
+    if result.downloaded_files:
+        print(f"downloaded {result.downloaded_files} files, {result.downloaded_bytes:,} bytes")
     if result.manifest_path:
         print(f"manifest: {result.manifest_path}")
     return 0
