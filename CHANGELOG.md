@@ -6,6 +6,10 @@ Notable changes to dbxdelta are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-19
+
+Documentation and packaging only; the library is unchanged.
+
 ### Added
 
 - `examples/` with scripts for cron, Dropbox to S3, and an Airflow DAG.
@@ -34,5 +38,6 @@ First release.
 - `Store`, `LocalStore` and `FsspecStore` for passing a configured destination
   to `pull`.
 
-[Unreleased]: https://github.com/madhu-0912/dbxdelta/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/madhu-0912/dbxdelta/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/madhu-0912/dbxdelta/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/madhu-0912/dbxdelta/releases/tag/v0.1.0

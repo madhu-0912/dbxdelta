@@ -6,7 +6,7 @@ from .pull import Entry, HashMismatchError, PullResult, pull
 from .state import StateError
 from .stores import FsspecStore, LocalStore, Store, StoreBusyError, StoreError
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "ContentHasher",
