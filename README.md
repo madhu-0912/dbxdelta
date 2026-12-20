@@ -1,16 +1,59 @@
 # dbxdelta
 
-Incremental, verified ingestion of Dropbox folders for data pipelines.
+[![PyPI](https://img.shields.io/pypi/v/dbxdelta)](https://pypi.org/project/dbxdelta/)
+[![Python](https://img.shields.io/pypi/pyversions/dbxdelta)](https://pypi.org/project/dbxdelta/)
+[![CI](https://github.com/madhu-0912/dbxdelta/actions/workflows/ci.yml/badge.svg)](https://github.com/madhu-0912/dbxdelta/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/madhu-0912/dbxdelta/blob/main/LICENSE)
+
+Download only the files that changed in a Dropbox folder, in Python.
 
 `dbxdelta` copies a Dropbox folder to local disk or an object store such as
 S3, and on every later run fetches only what changed since the last one. Each
 download is checked against Dropbox's content hash before it replaces the
-stored copy, and each run writes a JSON manifest of what was added, modified
-and deleted.
+stored copy, and each run returns, and writes as a JSON manifest, exactly what
+was added, modified and deleted.
+
+```python
+from dbxdelta import client_from_env, pull
+
+result = pull(client_from_env(), "/Reports", "./data")  # or "s3://bucket/prefix"
+changed = [e.local_path for e in result.entries if e.action in ("added", "modified")]
+```
 
 It is a Python library with a small command-line tool on top, meant to be called
 from a cron job, an Airflow task or a notebook. It is not a two-way sync client:
 it never writes to Dropbox.
+
+## Use it when you need to
+
+- **Sync a Dropbox folder incrementally from Python**, without listing or
+  downloading the whole folder each time.
+- **Find out which files are new, changed or deleted in Dropbox since the last
+  run**, as a list your code can loop over.
+- **Copy Dropbox to S3, Google Cloud Storage or Azure Blob Storage** on a
+  schedule, from a container or worker with no disk of its own.
+- **Ingest files that people drop into a shared Dropbox folder** into a data
+  pipeline, a warehouse load or an Airflow DAG.
+- **Be sure a downloaded file is complete**, by verifying it against Dropbox's
+  `content_hash`.
+- **Resume a large Dropbox download** after a failure without starting again.
+
+Under the hood it uses the Dropbox API's `files/list_folder` cursor, so it
+saves you writing the cursor storage, paging, deletion handling, hash
+verification, retries and resume logic around the official SDK.
+
+## How it compares
+
+| | dbxdelta | Official `dropbox` SDK | rclone |
+|---|---|---|---|
+| What it is | Python library and CLI for one job: incremental pulls | The API client dbxdelta is built on | General-purpose sync program for many storage services |
+| Call from Python and get the changed files back | Yes | You write the cursor, paging and state handling | Run it as a separate program and read its output |
+| Finds changes with Dropbox's change cursor | Yes | If you implement it | Not for copy or sync; it compares listings of both sides |
+| Uploads to Dropbox, two-way sync, mounts | No | Yes (uploads) | Yes |
+| Maturity | New, alpha | Maintained by Dropbox | Mature and widely used |
+
+Choose rclone for general syncing between storage services. Choose dbxdelta
+when a Python pipeline needs to know what changed in Dropbox and act on it.
 
 > **Status: alpha.** The test suite runs against an in-memory fake of the
 > Dropbox API, and the tool has had only light manual testing against a live
@@ -121,6 +164,8 @@ Two differences from a local destination:
 - Only one run should write to a destination at a time; there is no locking.
 
 ## Library
+
+Complete scripts for cron, S3 and Airflow are in [examples/](https://github.com/madhu-0912/dbxdelta/tree/main/examples).
 
 ```python
 from dbxdelta import client_from_env, pull
@@ -233,14 +278,14 @@ checked for convergence after every pull. Run more of them with
 
 ## Contributing
 
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to
+Contributions are welcome. See [CONTRIBUTING.md](https://github.com/madhu-0912/dbxdelta/blob/main/CONTRIBUTING.md) for how to
 set up, test and submit a change, and the
-[Code of Conduct](CODE_OF_CONDUCT.md) for how we treat each other. Report
-security problems privately, as described in [SECURITY.md](SECURITY.md).
-Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
+[Code of Conduct](https://github.com/madhu-0912/dbxdelta/blob/main/CODE_OF_CONDUCT.md) for how we treat each other. Report
+security problems privately, as described in [SECURITY.md](https://github.com/madhu-0912/dbxdelta/blob/main/SECURITY.md).
+Changes are recorded in [CHANGELOG.md](https://github.com/madhu-0912/dbxdelta/blob/main/CHANGELOG.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/madhu-0912/dbxdelta/blob/main/LICENSE).
 
 This project is not affiliated with or endorsed by Dropbox, Inc.
