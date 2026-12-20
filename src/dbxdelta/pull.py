@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import calendar
-import copy
 import json
 import os
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Any, Protocol
 
 from dropbox.exceptions import ApiError
@@ -16,6 +15,7 @@ from dropbox.files import DeletedMetadata, FileMetadata, ListFolderContinueError
 
 from .hashing import content_hash
 from .state import State, StateError
+from .stores import LocalStore, Store, open_store
 
 STATE_DIRNAME = ".dbxdelta"
 
@@ -104,7 +104,7 @@ def normalize_root(root: str) -> str:
 def pull(
     client: DropboxClient,
     root: str,
-    destination: str | os.PathLike[str],
+    destination: str | os.PathLike[str] | Store,
     *,
     state_dir: str | os.PathLike[str] | None = None,
     delete: bool = False,
@@ -112,32 +112,44 @@ def pull(
 ) -> PullResult:
     """Copy what changed under the Dropbox folder ``root`` into ``destination``.
 
+    ``destination`` is a local directory, an fsspec URL such as
+    ``s3://bucket/prefix``, or a :class:`~dbxdelta.stores.Store`. The cursor
+    and manifests are kept in a ``.dbxdelta`` folder inside it unless
+    ``state_dir`` names a local directory to use instead.
+
     The first run downloads everything. Later runs ask Dropbox only for changes
     since the saved cursor. Every download is verified against Dropbox's content
-    hash before it replaces the file on disk.
+    hash before it replaces the stored copy.
 
-    ``delete`` removes local files whose Dropbox original was deleted; without
+    ``delete`` removes stored files whose Dropbox original was deleted; without
     it deletions are only reported. ``dry_run`` reports what would happen and
-    changes nothing, on disk or in the saved state.
+    changes nothing, in the destination or in the saved state.
 
     Raises :class:`HashMismatchError` if a download fails verification, and
     :class:`~dbxdelta.state.StateError` if the saved state belongs to a
     different Dropbox folder.
     """
     root = normalize_root(root)
-    dest = Path(destination).absolute()
-    state_path = Path(state_dir).absolute() if state_dir else dest / STATE_DIRNAME
-    state = State.load(state_path / "state.json")
+    dest = open_store(destination)
+    state_store = LocalStore(state_dir) if state_dir else dest.child(STATE_DIRNAME)
+    state = State.load(state_store)
     if state.root is not None and state.root != root:
         raise StateError(
-            f"{state.path} tracks Dropbox folder {state.root or '/'!r}, not {root or '/'!r}; "
+            f"{state.location} tracks Dropbox folder {state.root or '/'!r}, not {root or '/'!r}; "
             "use a different destination or state directory"
         )
     state.root = root
-    if dry_run:
-        state = copy.deepcopy(state)
 
-    run = _Run(client, root, dest, state_path, state, delete=delete, dry_run=dry_run)
+    run = _Run(
+        client,
+        root,
+        dest,
+        state_store,
+        state,
+        state_in_destination=state_dir is None,
+        delete=delete,
+        dry_run=dry_run,
+    )
     return run.execute()
 
 
@@ -146,22 +158,24 @@ class _Run:
         self,
         client: DropboxClient,
         root: str,
-        dest: Path,
-        state_dir: Path,
+        dest: Store,
+        state_store: Store,
         state: State,
         *,
+        state_in_destination: bool,
         delete: bool,
         dry_run: bool,
     ) -> None:
         self.client = client
         self.root = root
         self.dest = dest
-        self.state_dir = state_dir
+        self.state_store = state_store
         self.state = state
+        self.state_in_destination = state_in_destination
         self.delete = delete
         self.dry_run = dry_run
         self.result = PullResult(
-            root=root, destination=str(dest), started_at=_now(), dry_run=dry_run
+            root=root, destination=dest.describe(), started_at=_now(), dry_run=dry_run
         )
 
     def execute(self) -> PullResult:
@@ -193,7 +207,7 @@ class _Run:
 
         self.result.finished_at = _now()
         if not self.dry_run:
-            self.result.manifest_path = str(self._write_manifest())
+            self.result.manifest_path = self._write_manifest()
         return self.result
 
     def _first_page(self) -> Any:
@@ -226,24 +240,24 @@ class _Run:
         if relative is None:
             self._record(Entry(SKIPPED, display, reason="path is not safe to write locally"))
             return
-        target = self.dest.joinpath(*relative.parts)
-        if target == self.state_dir or self.state_dir in target.parents:
+        if self.state_in_destination and relative.parts[0] == STATE_DIRNAME:
             self._record(Entry(SKIPPED, display, reason="path collides with the state directory"))
             return
+        target = str(relative)
 
         previous = self.state.files.get(entry.path_lower)
         action = MODIFIED if previous else ADDED
+        recorded = previous["content_hash"] if previous and previous["path"] == target else None
         meta = entry
-        if target.is_file() and content_hash(target) == entry.content_hash:
+        if self.dest.matches(target, entry.content_hash, recorded):
             action = UNCHANGED
         elif not self.dry_run:
             meta = self._download(entry, target)
 
-        if previous and previous["path"] != str(relative) and not self.dry_run:
+        if previous and previous["path"] != target and not self.dry_run:
             # Same Dropbox file under a new spelling (a case-only rename).
-            old = self.dest / previous["path"]
-            if old.is_file() and not (target.exists() and old.samefile(target)):
-                old.unlink()
+            if not self.dest.same_file(previous["path"], target):
+                self.dest.remove(previous["path"])
 
         record = {
             "path": str(relative),
@@ -266,9 +280,8 @@ class _Run:
             )
         )
 
-    def _download(self, entry: FileMetadata, target: Path) -> FileMetadata:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        partial = target.with_name(f".{target.name}.part")
+    def _download(self, entry: FileMetadata, target: str) -> FileMetadata:
+        partial = self.dest.stage(target)
         try:
             # The file can change between listing and download, so verify against
             # the metadata returned with the bytes, not the listing's.
@@ -279,10 +292,10 @@ class _Run:
                     f"{entry.path_display or entry.path_lower}: downloaded content hash {actual} "
                     f"does not match Dropbox's {meta.content_hash}"
                 )
+            mtime = None
             if meta.client_modified is not None:
                 mtime = calendar.timegm(meta.client_modified.timetuple())
-                os.utime(partial, (mtime, mtime))
-            os.replace(partial, target)
+            self.dest.commit(target, partial, mtime)
         finally:
             partial.unlink(missing_ok=True)
         return meta
@@ -295,11 +308,7 @@ class _Run:
             record = self.state.files.pop(key)
             removed = False
             if self.delete and not self.dry_run:
-                local = self.dest / record["path"]
-                if local.is_file():
-                    local.unlink()
-                    removed = True
-                    self._prune_empty_dirs(local.parent)
+                removed = self.dest.remove(record["path"])
             self._record(
                 Entry(
                     DELETED,
@@ -308,14 +317,6 @@ class _Run:
                     local_removed=removed,
                 )
             )
-
-    def _prune_empty_dirs(self, directory: Path) -> None:
-        while directory != self.dest and self.dest in directory.parents:
-            try:
-                directory.rmdir()
-            except OSError:
-                return
-            directory = directory.parent
 
     def _relative_path(self, display: str) -> PurePosixPath | None:
         relative = PurePosixPath(display[len(self.root) :].lstrip("/"))
@@ -329,14 +330,11 @@ class _Run:
     def _record(self, entry: Entry) -> None:
         self.result.entries.append(entry)
 
-    def _write_manifest(self) -> Path:
-        directory = self.state_dir / "manifests"
-        directory.mkdir(parents=True, exist_ok=True)
+    def _write_manifest(self) -> str:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
-        path = directory / f"run-{stamp}.json"
-        payload = self.result.to_dict()
-        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        return path
+        relative = f"manifests/run-{stamp}.json"
+        self.state_store.write_text(relative, json.dumps(self.result.to_dict(), indent=2))
+        return self.state_store.describe(relative)
 
 
 def _is_cursor_reset(exc: ApiError) -> bool:

@@ -14,6 +14,7 @@ from .auth import CredentialsError, authorize_interactively, client_from_env
 from .hashing import content_hash
 from .pull import UNCHANGED, HashMismatchError, pull
 from .state import StateError
+from .stores import StoreError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -25,21 +26,23 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     pull_cmd = commands.add_parser(
-        "pull", help="copy what changed in a Dropbox folder to a local directory"
+        "pull", help="copy what changed in a Dropbox folder to a directory or object store"
     )
     pull_cmd.add_argument("remote", help='Dropbox folder, for example /Reports ("/" for all)')
-    pull_cmd.add_argument("destination", help="local directory to copy into")
+    pull_cmd.add_argument(
+        "destination", help="local directory or fsspec URL (for example s3://bucket/prefix)"
+    )
     pull_cmd.add_argument(
         "--delete",
         action="store_true",
-        help="remove local files whose Dropbox original was deleted",
+        help="remove stored files whose Dropbox original was deleted",
     )
     pull_cmd.add_argument(
         "--dry-run", action="store_true", help="report what would change; change nothing"
     )
     pull_cmd.add_argument(
         "--state-dir",
-        help="where to keep the cursor and manifests (default: DESTINATION/.dbxdelta)",
+        help="local directory for the cursor and manifests (default: DESTINATION/.dbxdelta)",
     )
     pull_cmd.add_argument(
         "--json", action="store_true", help="print the run manifest as JSON instead of text"
@@ -65,7 +68,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except CredentialsError as exc:
         print(f"dbxdelta: {exc}", file=sys.stderr)
         return 2
-    except (HashMismatchError, StateError, DropboxException, OSError) as exc:
+    except (HashMismatchError, StateError, StoreError, DropboxException, OSError) as exc:
         print(f"dbxdelta: {exc}", file=sys.stderr)
         return 1
 

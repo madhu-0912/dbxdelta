@@ -2,10 +2,11 @@
 
 Incremental, verified ingestion of Dropbox folders for data pipelines.
 
-`dbxdelta` copies a Dropbox folder to local disk and, on every later run,
-fetches only what changed since the last one. Each download is checked against
-Dropbox's content hash before it replaces the file on disk, and each run writes
-a JSON manifest of what was added, modified and deleted.
+`dbxdelta` copies a Dropbox folder to local disk or an object store such as
+S3, and on every later run fetches only what changed since the last one. Each
+download is checked against Dropbox's content hash before it replaces the
+stored copy, and each run writes a JSON manifest of what was added, modified
+and deleted.
 
 It is a Python library with a small command-line tool on top, meant to be called
 from a cron job, an Airflow task or a notebook. It is not a two-way sync client:
@@ -13,7 +14,9 @@ it never writes to Dropbox.
 
 > **Status: alpha.** The test suite runs against an in-memory fake of the
 > Dropbox API, and the tool has had only light manual testing against a live
-> Dropbox account. Expect rough edges.
+> Dropbox account. Object-store destinations are tested against fsspec's
+> in-memory and local filesystems, not yet against a real S3 or GCS bucket.
+> Expect rough edges.
 
 ## Install
 
@@ -29,6 +32,12 @@ Until the first release is published, install from a checkout:
 git clone https://github.com/madhu-0912/dbxdelta
 cd dbxdelta
 pip install .
+```
+
+To write to an object store, add the extra for it: `s3`, `gcs` or `azure`.
+
+```bash
+pip install "dbxdelta[s3]"
 ```
 
 ## Credentials
@@ -68,14 +77,46 @@ manifest: /home/me/data/.dbxdelta/manifests/run-20261219T101500.123456Z.json
 
 | Option | Effect |
 |---|---|
-| `--delete` | Remove local files whose Dropbox original was deleted. Without it, deletions are reported and the local copy is kept. |
+| `--delete` | Remove stored files whose Dropbox original was deleted. Without it, deletions are reported and the stored copy is kept. |
 | `--dry-run` | Report what would change. Nothing is downloaded, deleted or saved. |
-| `--state-dir DIR` | Keep the cursor and manifests in `DIR` instead of `DESTINATION/.dbxdelta`. |
+| `--state-dir DIR` | Keep the cursor and manifests in the local directory `DIR` instead of `DESTINATION/.dbxdelta`. |
 | `--json` | Print the run manifest as JSON instead of text. |
 
 Use `/` as the remote to pull the whole account.
 
 `dbxdelta hash FILE...` prints the Dropbox content hash of local files.
+
+## Object stores
+
+The destination can be any URL that
+[fsspec](https://filesystem-spec.readthedocs.io) understands:
+
+```bash
+dbxdelta pull /Reports s3://my-bucket/landing/reports
+```
+
+Each file is downloaded to a local temporary file, verified, and then uploaded.
+The cursor and manifests are stored under `.dbxdelta/` at the destination, so a
+job on a machine with no disk of its own, such as an Airflow worker or a CI
+runner, still picks up where the last run stopped.
+
+Credentials for the object store come from that backend's usual sources, for
+example the AWS environment variables or an instance role for `s3://`. To pass
+options in code, build the store yourself:
+
+```python
+from dbxdelta import FsspecStore, client_from_env, pull
+
+store = FsspecStore("s3://my-bucket/landing/reports", profile="analytics")
+result = pull(client_from_env(), "/Reports", store)
+```
+
+Two differences from a local destination:
+
+- A file counts as unchanged when the saved record says it was written with
+  the same content hash and the object still exists. The object is not
+  downloaded again to re-hash it.
+- Only one run should write to a destination at a time; there is no locking.
 
 ## Library
 
@@ -154,8 +195,6 @@ Every run that is not a dry run writes one file under
 - A failed download stops the run; there is no per-file retry beyond the
   Dropbox SDK's own.
 - Downloads run one at a time.
-- Local disk is the only destination. Object stores such as S3 and GCS are
-  planned.
 - Team folders and team-wide access are not handled specially.
 
 ## Development

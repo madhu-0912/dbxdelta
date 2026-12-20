@@ -6,6 +6,15 @@ Notable changes to dbxdelta are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Object-store destinations: `pull` accepts an fsspec URL such as
+  `s3://bucket/prefix` or `gs://bucket/prefix`, with the cursor and manifests
+  kept alongside the data. Install the backend with an extra, for example
+  `pip install "dbxdelta[s3]"`.
+- `Store`, `LocalStore` and `FsspecStore` for passing a configured destination
+  to `pull`.
+
 ## [0.1.0] - 2026-12-19
 
 ### Added
