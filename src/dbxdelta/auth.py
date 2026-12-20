@@ -48,4 +48,4 @@ def authorize_interactively(app_key: str) -> str:
     print("1. Open this URL and allow access:")
     print(f"   {flow.start()}")
     code = input("2. Paste the authorization code here: ").strip()
-    return flow.finish(code).refresh_token
+    return str(flow.finish(code).refresh_token)

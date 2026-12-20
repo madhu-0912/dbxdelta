@@ -13,17 +13,48 @@ import os
 from typing import BinaryIO
 
 BLOCK_SIZE = 4 * 1024 * 1024
+_READ_SIZE = 1024 * 1024
+
+
+class ContentHasher:
+    """Computes a Dropbox content hash from data fed in pieces of any size.
+
+    Lets a download be hashed as it streams to disk, without a second read.
+    """
+
+    def __init__(self, *, block_size: int = BLOCK_SIZE) -> None:
+        if block_size <= 0:
+            raise ValueError("block_size must be positive")
+        self._block_size = block_size
+        self._overall = hashlib.sha256()
+        self._block = hashlib.sha256()
+        self._filled = 0
+
+    def update(self, data: bytes | bytearray | memoryview) -> None:
+        view = memoryview(data)
+        while len(view):
+            take = min(len(view), self._block_size - self._filled)
+            self._block.update(view[:take])
+            self._filled += take
+            view = view[take:]
+            if self._filled == self._block_size:
+                self._overall.update(self._block.digest())
+                self._block = hashlib.sha256()
+                self._filled = 0
+
+    def hexdigest(self) -> str:
+        overall = self._overall.copy()
+        if self._filled:
+            overall.update(self._block.digest())
+        return overall.hexdigest()
 
 
 def content_hash_stream(stream: BinaryIO, *, block_size: int = BLOCK_SIZE) -> str:
     """Return the Dropbox content hash of a binary stream as lowercase hex."""
-    overall = hashlib.sha256()
-    while True:
-        block = _read_block(stream, block_size)
-        if not block:
-            break
-        overall.update(hashlib.sha256(block).digest())
-    return overall.hexdigest()
+    hasher = ContentHasher(block_size=block_size)
+    while chunk := stream.read(_READ_SIZE):
+        hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def content_hash(path: str | os.PathLike[str], *, block_size: int = BLOCK_SIZE) -> str:
@@ -38,17 +69,3 @@ def content_hash_bytes(data: bytes, *, block_size: int = BLOCK_SIZE) -> str:
     for start in range(0, len(data), block_size):
         overall.update(hashlib.sha256(data[start : start + block_size]).digest())
     return overall.hexdigest()
-
-
-def _read_block(stream: BinaryIO, block_size: int) -> bytes:
-    # A single read() may return fewer bytes than asked for; block boundaries
-    # must be exact, so keep reading until the block is full or the stream ends.
-    parts = []
-    remaining = block_size
-    while remaining:
-        chunk = stream.read(remaining)
-        if not chunk:
-            break
-        parts.append(chunk)
-        remaining -= len(chunk)
-    return b"".join(parts)

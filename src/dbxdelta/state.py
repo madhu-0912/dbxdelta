@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
+from .stores import Store
+
 STATE_VERSION = 1
+STATE_FILE = "state.json"
 
 
 class StateError(Exception):
@@ -19,39 +20,54 @@ class StateError(Exception):
 class State:
     """What the last run left behind.
 
-    ``files`` maps Dropbox's lowercased path to the record of the copy on disk.
+    ``files`` maps Dropbox's lowercased path to the record of the stored copy.
     It is what lets a deleted folder be expanded into the files that were under
     it, and lets a full re-listing be reconciled after a cursor expires.
     """
 
-    path: Path
+    store: Store
     root: str | None = None
     cursor: str | None = None
     files: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Files deleted in Dropbox whose stored copy was left in place, by
+    #: lowercased Dropbox path. Remembered so a copy can be cleared if its name
+    #: is later needed for a folder, or its folder's name for a file.
+    kept: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def location(self) -> str:
+        return self.store.describe(STATE_FILE)
 
     @classmethod
-    def load(cls, path: Path) -> State:
-        if not path.exists():
-            return cls(path=path)
+    def load(cls, store: Store) -> State:
+        text = store.read_text(STATE_FILE)
+        if text is None:
+            return cls(store=store)
+        location = store.describe(STATE_FILE)
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise StateError(f"cannot read state file {path}: {exc}") from exc
+            raw = json.loads(text)
+        except ValueError as exc:
+            raise StateError(f"cannot read state file {location}: {exc}") from exc
         if raw.get("version") != STATE_VERSION:
             raise StateError(
-                f"state file {path} has version {raw.get('version')!r}; "
+                f"state file {location} has version {raw.get('version')!r}; "
                 f"this release reads version {STATE_VERSION}"
             )
-        return cls(path=path, root=raw.get("root"), cursor=raw.get("cursor"), files=raw["files"])
+        return cls(
+            store=store,
+            root=raw.get("root"),
+            cursor=raw.get("cursor"),
+            files=raw["files"],
+            kept=raw.get("kept", {}),
+        )
 
     def save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "version": STATE_VERSION,
             "root": self.root,
             "cursor": self.cursor,
             "files": self.files,
+            "kept": self.kept,
         }
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-        os.replace(tmp, self.path)
+        # Compact on purpose: this is rewritten often and can hold many files.
+        self.store.write_text(STATE_FILE, json.dumps(payload, separators=(",", ":")))

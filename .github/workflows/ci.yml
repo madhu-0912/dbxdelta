@@ -23,4 +23,35 @@ jobs:
       - run: uv sync
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest --cov=dbxdelta --cov-branch --cov-fail-under=90
+
+  # Other operating systems. Windows is not yet a supported platform, so its
+  # result is reported without failing the build.
+  test-os:
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+      - run: uv sync
       - run: uv run pytest
+
+  # A longer run of the randomised convergence tests.
+  soak:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+      - run: uv sync
+      - run: uv run pytest tests/test_model.py -q
+        env:
+          DBXDELTA_MODEL_SEEDS: "500"
