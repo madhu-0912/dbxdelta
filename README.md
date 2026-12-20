@@ -14,9 +14,9 @@ it never writes to Dropbox.
 
 > **Status: alpha.** The test suite runs against an in-memory fake of the
 > Dropbox API, and the tool has had only light manual testing against a live
-> Dropbox account. Object-store destinations are tested against fsspec's
-> in-memory and local filesystems, not yet against a real S3 or GCS bucket.
-> Developed and tested on macOS and Linux; Windows is untested.
+> Dropbox account. The S3 destination is tested through s3fs against a local
+> S3 emulator, not yet against Amazon S3 itself; GCS and Azure are untested.
+> The test suite runs on Linux, macOS and Windows.
 
 ## Install
 
