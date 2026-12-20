@@ -6,6 +6,12 @@ Notable changes to dbxdelta are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `examples/` with scripts for cron, Dropbox to S3, and an Airflow DAG.
+- README sections on when to use dbxdelta and how it compares with the
+  official SDK and rclone.
+
 ## [0.1.0] - 2026-12-19
 
 First release.
