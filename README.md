@@ -26,7 +26,7 @@ Requires Python 3.11 or newer.
 pip install dbxdelta
 ```
 
-Until the first release is published, install from a checkout:
+Or install the development version from a checkout:
 
 ```bash
 git clone https://github.com/madhu-0912/dbxdelta
