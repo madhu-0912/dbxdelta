@@ -1,0 +1,31 @@
+name: Release
+
+# Publishing a GitHub release builds the package and uploads it to PyPI using
+# trusted publishing, so no API token is stored in this repository.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/dbxdelta/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+      - name: Check the tag matches the package version
+        run: test "v$(uv version --short)" = "$GITHUB_REF_NAME"
+      - run: uv sync
+      - run: uv run pytest
+      - run: uv build
+      - run: uv publish
