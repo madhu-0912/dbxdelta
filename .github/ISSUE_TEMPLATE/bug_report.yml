@@ -1,0 +1,35 @@
+name: Bug report
+description: Something dbxdelta did wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste Dropbox tokens, app secrets or private file names. Redact them.
+        Report security problems privately: see SECURITY.md.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you ran, what you expected and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and output
+      description: The command or code and its full output, with secrets removed.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: dbxdelta version
+      description: Output of `dbxdelta --version`.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Python version and operating system
+    validations:
+      required: true

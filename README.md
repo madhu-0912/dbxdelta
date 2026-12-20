@@ -166,6 +166,14 @@ uv run pytest
 uv run ruff check .
 ```
 
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to
+set up, test and submit a change, and the
+[Code of Conduct](CODE_OF_CONDUCT.md) for how we treat each other. Report
+security problems privately, as described in [SECURITY.md](SECURITY.md).
+Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
